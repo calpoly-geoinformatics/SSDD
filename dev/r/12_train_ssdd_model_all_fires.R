@@ -34,7 +34,7 @@ RUN_SCORE <- TRUE
 
 # Use one existing processed fire.
 # Example for mountain script expects: _data/processed/mountain/mountain_buildings.gpkg
-SCORE_DATASET <- "mountain"
+SCORE_DATASET <- "mckinney"
 
 PROCESSED <- "_data/processed" #input fire/building data
 OUT_DIR <- "dev/r/_out" # generated tables/results
@@ -63,7 +63,7 @@ if (!nzchar(CONDA_BIN) || !file.exists(CONDA_BIN)) {
 }
 #  existing python script that calculates SD and SS from buildings
 COMPUTE_SCRIPT <- "scripts/tide/sweep_process/compute.py"
-MODEL_VERSION <- "ssdd_rf_v0.1_rD50"
+MODEL_VERSION <- "ssdd_rf_v0.1_rD50_lofo_mckinney"
 SEED <- 7291L
 # fixed density radius in meters
 R_D <- 50L
@@ -72,8 +72,8 @@ R_D <- 50L
 EPSG <- 32611L
 
 CURRENT_FIRES <- c(
-  "eaton", "palisades", "mountain", "airport", "bobcat",
-  "borel", "mckinney", "mill", "park", "river"
+  "eaton", "palisades", "airport", "bobcat",
+  "borel", "mountain", "mill", "park", "river"
 )
 
 SD_COL <- "SD_uniform_root_area"
