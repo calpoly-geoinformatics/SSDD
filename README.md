@@ -7,8 +7,9 @@ later.
 
 ## What's in the repo right now
 
-- A Python package (`src/ssdd/`) that computes the four raw per-building
-  SSDD metrics — KD, BA, DP, OP — from building footprints and, optionally,
+- A Python package (`src/ssdd/`) that computes the two raw per-building
+  SSDD metrics — SD (structure density) and SS (structure separation) — from
+  building footprints and, optionally,
   CAL FIRE DINS structure-point inputs.
 - A command-line driver (`src/ssdd_compute.py`) and a batch wrapper
   (`scripts/run_la_fires.sh`) for processing fires through the package.
@@ -49,7 +50,7 @@ conda activate ssdd
 
 cd SSDD
 pip install -e .
-python -m pytest tests/ -v          # 12 tests, should all pass
+python -m pytest tests/ -v          # 19 tests, should all pass
 ```
 
 That installs the `ssdd` package in editable mode. See
@@ -107,7 +108,7 @@ conda activate ssdd
 ./scripts/run_la_fires.sh palisades
 
 # Override compute parameters (extra flags pass through to ssdd_compute.py):
-./scripts/run_la_fires.sh eaton --r-d 150 --r-s 75
+./scripts/run_la_fires.sh eaton --r-d 150
 
 # Restrict to the "burned subset" only (inner DINS join):
 ./scripts/run_la_fires.sh --dins-only
@@ -124,7 +125,7 @@ For each fire, three files are written under `_data/processed/{fire}/`:
 
 | File | Contents |
 |---|---|
-| `{fire}_raw_metrics.csv` | One row per building, all attributes incl. `KD_raw`, `BA_raw`, `DP_raw`, `OP_raw`, `phi_deg`, `SS_neighbors`, source-layer columns, and DINS attributes (`DAMAGE`, `STRUCTURETYPE`, …) where they joined. |
+| `{fire}_raw_metrics.csv` | One row per building, all attributes incl. `SD`, `SS`, `bld_area`, `phi_deg`, `cent_x`, `cent_y`, source-layer columns, and DINS attributes (`DAMAGE`, `STRUCTURETYPE`, …) where they joined. |
 | `{fire}_buildings.gpkg` | Same data with footprint geometry, layer `buildings_raw`. Useful for QGIS inspection or downstream spatial joins. |
 | `{fire}_compute_log.txt` | Plain-text record of inputs, parameters, building count, and elapsed time — enough to reproduce the run. |
 

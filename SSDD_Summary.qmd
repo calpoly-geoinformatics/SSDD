@@ -1,0 +1,381 @@
+---
+title: "SSDD Preliminary Findings"
+author: "Catherine Mispagel"
+date: last-modified
+format:
+  html:
+    toc: true
+    toc-location: left
+    theme: cosmo
+    code-fold: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+# Summary the current SSDD results:
+
+1. How we are measuring structure separation and structure density
+2. How predictive the current SSDD measures are on their own
+3. Whether fire-to-fire heterogeneity may help explain limited cross-fire prediction.
+4. Start of the pipeline for new building footprints
+
+
+
+
+# 1. Choosing structure density and separation measures
+
+First created the metrics to evaluate local structure density and separation from building footprints.
+
+**Structure density (SD)**: a neighborhood-scale measure of nearby building area within a fixed 50-meter radius.
+**Structure spacing (SS)**: a building-level measure based on separation from the nearest other structure.
+
+`SS` is a per-structure measure: most of its variation occurs among individual buildings within the same neighborhood. 
+
+`SD` is a neighborhood-scale measure: a substantial share of its variation occurs between approximately 600 m blocks. The metrics are complementary rather than redundant: `SD` captures the amount of nearby structure, while `SS` captures immediate proximity to the nearest structure.
+
+- Structure density: `SD_uniform_root_area`
+- Structure spacing: `SS_flat`
+- Density radius: `r_D = 50 m`
+
+## SSDD metric definitions
+
+### Structure density (SD)
+
+For each building, SD measures the kernel-weighted mass of neighboring structures within a density radius, $r_D$, of that building’s centroid:
+
+$$
+SD_i =
+\frac{1}{\pi r_D^2}
+\sum_{\substack{j \ne i \\ d_{ij} \le r_D}}
+w_j K\left(\frac{d_{ij}}{r_D}\right)
+$$
+
+where:
+
+- $d_{ij}$ is the centroid-to-centroid distance, in meters, between buildings $i$ and $j$.
+- $K$ is a beta-family distance kernel:
+
+  $$
+  K_n(u) = (1-u^2)^n
+  $$
+
+  Available kernels include `uniform` ($n=0$, the default), `epanechnikov`, `quartic`, and `triweight`.
+
+- $w_j$ is the weight assigned to neighboring building $j$:
+  - default: $w_j = \sqrt{\text{area}_j}$
+  - `weight = "unit"`: $w_j = 1$, producing a smoothed building count
+  - `weight = "area"`: $w_j = \text{area}_j$, producing a smoothed building-area measure
+
+The focal building is excluded from its own neighborhood calculation. An isolated building has $SD = 0$.
+
+The current analysis uses the simplest default kernel because previous specification tests found little difference in predictive performance among kernel shapes.
+
+### Structure separation (SS)
+
+For each building, SS is the inverse wall-to-wall distance to its true nearest neighboring structure:
+
+$$
+SS_i = \frac{1}{d_{nn} + \epsilon},
+\qquad
+d_{nn} = \min_{j \ne i} d_{ij}
+$$
+
+where:
+
+- $d_{ij}$ is the polygon-to-polygon, or wall-to-wall, distance between buildings.
+- $\epsilon$ is a small positive constant that prevents division by zero.
+- Touching buildings have $d_{nn} = 0$, so SS reaches its maximum value of $1/\epsilon$.
+
+The nearest-neighbor specification has no isolation cutoff. A remote building retains its distance ordering through $1/(d_{nn} + \epsilon)$ rather than being assigned zero. Only a building that is completely alone in the input layer receives $SS = 0$.
+
+The current analysis uses the plain nearest-neighbor specification: `agg = "nn"` and `orient = "flat"`.
+
+Scripts:
+- Primary fixed-metric benchmark script: `dev/r/04_benchmark_fixed_rD50.R`
+- SSDD-only leave-one-fire-out script: `dev/r/06_ssdd_only_lofo_rD50.R`
+- Footprint-morphology comparison script: `dev/r/11_ssdd_foot_lofo_rD50.R`
+- Metric calculation script: `scripts/tide/sweep_process/compute.py`
+
+# 2. How informative are SD and SS on their own?
+
+The next question is whether the two SSDD measures alone can predict whether a building was destroyed.
+
+Background on Validation approaches:
+
+| Validation approach | Held out portion | What it tells us |
+|------------------------|------------------------|------------------------|
+| Leave-one-fire-out | One complete fire | Whether the model transfers to an entirely new fire |
+| Within-fire spatial cross-validation | Spatial portions of the same fire | Whether local patterns transfer to nearby held-out locations within a fire |
+| Pooled spatial cross-validation | Spatial folds across all fires | Average prediction performance across the combined data set |
+
+
+## LOFO Approach
+
+This was first evaluated using a leave one fire out(LOFO) validation. For each fire, the model was trained using all other fires and then used to predict the held-out fire. This tests whether SD and SS patterns learned from previous fires transfer to an entirely unseen fire.
+
+```{r}
+#| label: lofo-results
+
+library(dplyr)
+library(readr)
+library(knitr)
+
+lofo_results <- read_csv(
+  "dev/r/_out/ssdd_only_lofo_results.csv",
+  show_col_types = FALSE
+) |>
+  transmute(
+    `Held-out fire` = tools::toTitleCase(test_fire),
+    `Training structures` = n_train,
+    `Held-out structures` = n_test,
+    `Destroyed structures` = destroyed,
+    AUC = round(auc, 3)
+  ) |>
+  arrange(AUC)
+
+kable(
+  lofo_results,
+  caption = "SSDD-only leave-one-fire-out prediction results."
+)
+```
+
+```{r}
+#| label: lofo-roc
+#| fig-cap: "SSDD-only leave-one-fire-out ROC curves. Each panel evaluates prediction for one fire excluded from model training."
+
+knitr::include_graphics(
+  "dev/r/_out/fig_ssdd_only_lofo_roc.png"
+)
+```
+
+These results indicate that SS and SD contain some information but the two metrics do not reliably transfer to every entirely unseen fire.
+
+Script: dev/r/06_ssdd_only_lofo_rD50.R
+Results table: dev/r/_out/ssdd_only_lofo_results.csv
+ROC figure: dev/r/_out/fig_ssdd_only_lofo_roc.png
+
+## Within-fire Spacial CV
+
+We then evaluated using within fire spacial cross validation.
+```{r}
+#| label: CV-3fold-ROC
+#| fig-cap: "SSDD-only Within fire Cross Validation 3 fold ROC curves."
+
+knitr::include_graphics(
+  "dev/r/_out/fig_within_fire_spatial_cv_3fold_roc.png"
+)
+```
+Within-fire spatial CV evaluates whether SSDD measures can distinguish relative risk across spatially separated neighborhoods within the same fire. The results show that some fires had mode local predictive signal than others. The size of each fire also played a role (switched from 5 folds to 3 folds). 
+
+## Pooled spatial cross-validation
+
+```{r}
+#| label: CV-3foldPooled-ROC
+#| fig-cap: "SSDD-only Pooled Cross Validation 3 fold ROC curves."
+
+knitr::include_graphics(
+  "dev/r/_out/fig_pooled_spatial_cv_3fold_roc.png"
+)
+```
+
+Pooled spatial cross-validation provides an out-of-fold predicted risk for each DINS-labeled building. Each building was predicted by a model that did not train on that building’s spatial fold.
+
+## Defensible Space Zones
+```{r}
+#| label: tbl-pooled-defensible-space
+
+
+out_dir <- "dev/r/_out"
+
+require_file <- function(path) {
+  if (!file.exists(path)) {
+    stop("Required result file is missing: ", path)
+  }
+  path
+}
+
+
+pooled_defensible_dir <- file.path(
+  out_dir,
+  "defensible_space",
+  "pooled_spatial_cv_3fold"
+)
+
+pooled_zone_summary <- readr::read_csv(
+  require_file(
+    file.path(
+      pooled_defensible_dir,
+      "pooled_spatial_cv_defensible_space_summary.csv"
+    )
+  ),
+  show_col_types = FALSE
+) |>
+  transmute(
+    `Structure-separation band` = defensible_zone,
+    `DINS-labeled buildings` =
+      format(n_DINS_labeled_buildings, big.mark = ","),
+    `Mean out-of-fold predicted risk` =
+      paste0(round(mean_oof_predicted_risk * 100, 1), "%"),
+    `Buildings destroyed` =
+      format(n_destroyed, big.mark = ","),
+    `Observed destruction proportion` =
+      paste0(round(observed_destroyed_proportion * 100, 1), "%")
+  )
+
+knitr::kable(
+  pooled_zone_summary,
+  caption = paste(
+    "Pooled spatial-CV SSDD predictions and observed destruction",
+    "by structure-separation band."
+  )
+)
+```
+
+```{r}
+#| label: fig-pooled-defensible-space
+#| fig-cap: "Mean pooled spatial-CV predicted destruction risk (left) and observed destruction proportion (right) by structure-separation band across all fires."
+
+knitr::include_graphics(
+  require_file(
+    file.path(
+      pooled_defensible_dir,
+      "pooled_spatial_cv_predicted_vs_observed_by_zone.png"
+    )
+  )
+)
+```
+
+# 3 Main limitation of Cross fire predictions - Fire to Fire Heterogenity
+
+A likely explanation is fire-to-fire heterogeneity.
+Fires differ in many ways not represented by SD and SS alone, including:
+
+  - building layout and neighborhood form
+  - overall burned rate
+  - the amount of variation in density and spacing within the fire
+  - terrain
+  - fuels and vegetation
+  - wind and fire-weather conditions
+  - others...
+  
+```{r}  
+#| label: tbl-fire-heterogeneity
+#| echo: false
+
+fires <- c(
+  "airport", "bobcat", "borel", "eaton", "mckinney",
+  "mill", "mountain", "palisades", "park", "river"
+)
+
+fire_metrics_path <- function(fire) {
+  file.path(
+    "_data/processed/sweep",
+    paste0(fire, "_rD50"),
+    paste0(fire, "_rD50_metrics.csv")
+  )
+}
+
+fire_summary <- purrr::map_dfr(fires, function(fire) {
+
+  metrics <- readr::read_csv(
+    require_file(fire_metrics_path(fire)),
+    show_col_types = FALSE
+  ) |>
+    dplyr::filter(!is.na(DAMAGE))
+
+  tibble::tibble(
+    fire = fire,
+    n_labeled_buildings = nrow(metrics),
+    destroyed_proportion = mean(
+      metrics$DAMAGE == "Destroyed (>50%)",
+      na.rm = TRUE
+    ),
+    median_SS = median(metrics$SS_flat, na.rm = TRUE)
+  )
+})
+
+lofo_auc <- readr::read_csv(
+  require_file("dev/r/_out/ssdd_only_lofo_results.csv"),
+  show_col_types = FALSE
+) |>
+  dplyr::select(
+    fire = test_fire,
+    lofo_auc = auc
+  )
+
+fire_heterogeneity_table <- fire_summary |>
+  dplyr::left_join(lofo_auc, by = "fire") |>
+  dplyr::mutate(
+    Fire = tools::toTitleCase(fire),
+    `DINS-labeled buildings` = format(
+      n_labeled_buildings,
+      big.mark = ","
+    ),
+    `% destroyed` = scales::percent(
+      destroyed_proportion,
+      accuracy = 0.1
+    ),
+    `Median SS` = round(median_SS, 3),
+    `LOFO AUC` = round(lofo_auc, 3)
+  ) |>
+  dplyr::select(
+    Fire,
+    `DINS-labeled buildings`,
+    `% destroyed`,
+    `Median SS`,
+    `LOFO AUC`
+  ) |>
+  dplyr::arrange(Fire)
+
+knitr::kable(
+  fire_heterogeneity_table,
+  caption = paste(
+    "Preliminary fire-level heterogeneity catalog.",
+    "Summary statistics use DINS-labeled buildings only."
+  )
+)
+```
+
+
+# 4 Pipeline for new building footprints
+
+A processed building GeoPackage with polygon footprints, unique building IDs, and a projected CRS in meters can be passed through the pipeline to calculate SD/SS and produce an SSDD-based predicted destruction-risk score.
+
+Building footprints
+      ↓
+Calculate SD and SS
+      ↓
+Apply saved random-forest model
+      ↓
+Scored building footprints
+
+Scripts
+- Pipeline training/scoring script: dev/r/12_train_ssdd_model_all_fires.R
+- SSDD metric calculation script: scripts/tide/sweep_process/compute.py
+- Direct Overture test-area extraction script: scripts/fetch_overture_test_area.py
+
+The Overture script retrieves building footprints, assigns a unique ssdd_id, projects the data to meters, adds an in_core flag for tiled processing, and writes a standardized GeoPackage. Script 12 then calculates SD/SS and writes a scored GeoPackage containing SD, SS, and p_destroyed.
+
+| Test area | Buildings processed | Core buildings retained | SD/SS calculation time |
+|-----------------|-----------------:|-----------------:|-----------------:|
+| Pasadena small test | 3,510 | 2,506 | 0.4 seconds |
+| Pasadena 5 km test | 21,071 | 19,018 | 1.4 seconds |
+| Pasadena 10 km test | 105,360 | 100,994 | 6.6 seconds |
+| Pasadena 25 km test | 483,387 | 477,200 | 31.9 seconds |
+| Los Angeles 50 km test | 1,600,308 | 1,586,241 | 1 minute 48 seconds |
+| Los Angeles 100 km test | 3,659,717 | 3,654,117 | 4 minutes 11 seconds |
+| Los Angeles 150 km test | 4,669,231 | — | 5 minutes 25 seconds |
+
+
+# Current Findings
+- SD and SS can be calculated reproducibly from processed building footprints.
+- The direct Overture-to-SSDD workflow can generate standardized building data and score large areas efficiently.
+- Local building arrangement contains some information relevant to wildfire loss.
+- SD and SS alone have limited ability to transfer to entirely unseen fires.
+
+The pipeline was tested with direct Overture building-footprint extracts at progressively larger scales.
+
+
+
